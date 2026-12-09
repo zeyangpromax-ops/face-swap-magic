@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>换脸魔术</title>
+<style>
+  :root{--acc:#a06bff;--acc2:#ff6bb5;--ink:#f3f1ff;--muted:#a9a4c7}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:#000;color:var(--ink);overflow:hidden;font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+  #gl{position:fixed;inset:0;width:100vw;height:100vh;object-fit:cover;transform:scaleX(-1)}
+  #panel{position:fixed;right:14px;top:14px;bottom:14px;width:300px;background:rgba(18,14,32,.78);backdrop-filter:blur(10px);
+    border:1px solid rgba(255,255,255,.12);border-radius:18px;padding:16px;overflow:auto;transition:opacity .25s}
+  body.hide #panel,body.hide #hint{opacity:0;pointer-events:none}
+  h2{margin:0 0 4px;font-size:20px}
+  .sub{font-size:12px;color:var(--muted);margin-bottom:12px;line-height:1.6}
+  h3{font-size:13px;color:var(--muted);margin:16px 0 8px;font-weight:600}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .face{position:relative;aspect-ratio:1;border-radius:12px;overflow:hidden;cursor:pointer;border:2px solid transparent;background:#221b3a}
+  .face canvas{width:100%;height:100%;object-fit:cover;display:block}
+  .face.on{border-color:var(--acc2);box-shadow:0 0 14px rgba(255,107,181,.5)}
+  .face.queued{border-color:#ffd166;border-style:dashed}
+  .face .num{position:absolute;left:4px;top:4px;background:rgba(0,0,0,.6);border-radius:6px;font-size:11px;padding:1px 6px}
+  .face .nm{position:absolute;left:0;right:0;bottom:0;font-size:11px;text-align:center;background:rgba(0,0,0,.55);padding:2px}
+  .face .x{position:absolute;right:4px;top:4px;width:18px;height:18px;border-radius:50%;background:rgba(0,0,0,.6);font-size:11px;display:flex;align-items:center;justify-content:center}
+  .face.wait{opacity:.35;cursor:default}
+  .btn{display:flex;align-items:center;justify-content:center;gap:6px;width:100%;padding:10px;border-radius:12px;border:none;cursor:pointer;font:inherit;font-size:14px;color:#fff;
+    background:linear-gradient(90deg,var(--acc),var(--acc2))}
+  .btn.sec{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.15)}
+  .tg{display:flex;align-items:center;justify-content:space-between;font-size:13px;margin:8px 0}
+  .tg small{display:block;color:var(--muted);font-size:11px}
+  .sw{position:relative;width:40px;height:22px;flex:0 0 auto}
+  .sw input{display:none}
+  .sw span{position:absolute;inset:0;border-radius:99px;background:#3a3354;transition:.2s;cursor:pointer}
+  .sw span:after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:.2s}
+  .sw input:checked+span{background:var(--acc)}
+  .sw input:checked+span:after{left:21px}
+  input[type=range]{width:120px;accent-color:var(--acc2)}
+  select{background:#221b3a;color:#fff;border:1px solid rgba(255,255,255,.15);border-radius:8px;padding:4px}
+  #status{font-size:12px;color:#ffd166;margin-top:10px;min-height:16px;line-height:1.6}
+  .keys{font-size:12px;color:var(--muted);line-height:1.9}
+  kbd{background:#2c2448;border:1px solid #4a4070;border-radius:5px;padding:0 6px;font-family:inherit;color:#fff}
+  #hint{position:fixed;left:16px;bottom:16px;font-size:13px;background:rgba(0,0,0,.5);padding:8px 12px;border-radius:10px;transition:opacity .25s}
+  #start{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center;padding:20px;
+    background:radial-gradient(circle at 50% 30%,#3b1f63 0%,#07050f 72%)}
+  #start h1{margin:0;font-size:clamp(38px,7vw,70px);letter-spacing:8px;background:linear-gradient(90deg,#a06bff,#ff6bb5,#ffd166);-webkit-background-clip:text;background-clip:text;color:transparent}
+  #start p{margin:0;color:#c9c3e8;line-height:1.9}
+  .steps{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+  .steps div{width:170px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:12px;font-size:13px;color:#d9d4f5}
+  .steps b{display:block;font-size:30px;margin-bottom:4px}
+  #go{font:inherit;font-size:18px;border:none;border-radius:999px;padding:14px 36px;color:#fff;cursor:pointer;background:linear-gradient(90deg,var(--acc),var(--acc2));box-shadow:0 8px 26px rgba(160,107,255,.45)}
+  #msg{color:#ffd166;min-height:20px;font-size:14px}
+  .spin{width:32px;height:32px;border:3px solid rgba(255,255,255,.2);border-top-color:#fff;border-radius:50%;animation:s 1s linear infinite;margin:0 auto 6px}
+  @keyframes s{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<div id="panel">
+  <h2>🎭 换脸魔术</h2>
+  <div class="sub">选一张脸，你的脸就会变成它。<br>按数字键可以偷偷切换。</div>
+
+  <label class="btn">📷 上传一张人脸照片<input type="file" id="file" accept="image/*" multiple hidden></label>
+  <div class="sub" style="margin-top:6px">正脸、光线均匀、五官清楚的照片效果最好。请用你自己或已经同意的人的照片。</div>
+
+  <h3>照片</h3>
+  <div class="grid" id="photoGrid"><div class="sub" style="grid-column:1/-1">还没有上传照片</div></div>
+  <h3>面具 <span id="maskTip" style="font-weight:400"></span></h3>
+  <div class="grid" id="maskGrid"></div>
+
+  <h3>恶作剧设置</h3>
+  <div class="tg"><div>遮脸后才生效<small>按数字键只是预选，遮住脸再拿开才变</small></div><label class="sw"><input type="checkbox" id="coverMode" checked><span></span></label></div>
+  <div class="tg"><div>按键后延迟<small>关掉“遮脸后才生效”时使用</small></div>
+    <select id="delay"><option value="0">立即</option><option value="2">2 秒</option><option value="3">3 秒</option><option value="5">5 秒</option></select></div>
+
+  <h3>效果调整</h3>
+  <div class="tg"><div>保留我的眼睛<small>眨眼、转眼珠更真实</small></div><label class="sw"><input type="checkbox" id="keepEyes" checked><span></span></label></div>
+  <div class="tg"><div>保留我的嘴巴<small>张嘴能看到真牙齿</small></div><label class="sw"><input type="checkbox" id="keepMouth" checked><span></span></label></div>
+  <div class="tg"><div>自动匹配肤色和光线</div><label class="sw"><input type="checkbox" id="match" checked><span></span></label></div>
+  <div class="tg"><div>融合度</div><input type="range" id="blend" min="50" max="100" value="95"></div>
+  <div class="tg"><div>显示面部网格</div><label class="sw"><input type="checkbox" id="mesh"><span></span></label></div>
+
+  <div style="display:flex;gap:8px;margin-top:12px">
+    <button class="btn" id="snap">📸 拍照</button>
+    <button class="btn sec" id="recal">🔄 重新生成面具</button>
+  </div>
+  <div id="status"></div>
+
+  <h3>快捷键</h3>
+  <div class="keys">
+    <kbd>1</kbd>～<kbd>9</kbd> 选择对应编号的脸<br>
+    <kbd>0</kbd> 或 <kbd>Backspace</kbd> 变回自己<br>
+    <kbd>H</kbd> 隐藏 / 显示所有界面<br>
+    <kbd>P</kbd> 拍照　<kbd>F</kbd> 全屏
+  </div>
+</div>
+<div id="hint"></div>
+
+<div id="start">
+  <h1>换脸魔术</h1>
+  <p>实时把你的脸换成任意一张照片里的脸或者面具，眨眼、张嘴、转头都会跟着动</p>
+  <div class="steps">
+    <div><b>①</b>上传一张照片<br>或者选一个面具</div>
+    <div><b>②</b>按 <kbd>H</kbd> 藏起界面<br>按数字键偷偷预选</div>
+    <div><b>③</b>双手捂脸<br>再把手拿开……</div>
+  </div>
+  <button id="go">打开摄像头</button>
+  <div id="msg"></div>
+  <p style="font-size:12px;color:#8a83ad">所有处理都在本机浏览器完成，画面和照片都不会上传。<br>需要联网下载人脸识别模型（约 4MB），国内可能需要代理。</p>
+</div>
+
+<script type="module">
+/* ===================== 人脸关键点编号 ===================== */
+const FACE_OVAL=[10,338,297,332,284,251,389,356,454,323,361,288,397,365,379,378,400,377,152,148,176,149,150,136,172,58,132,93,234,127,162,21,54,103,67,109];
+const EYE_A=[33,7,163,144,145,153,154,155,133,173,157,158,159,160,161,246];
+const EYE_B=[263,249,390,373,374,380,381,382,362,398,384,385,386,387,388,466];
+const LIPS_IN=[78,95,88,178,87,14,317,402,318,324,308,415,310,311,312,13,82,81,80,191];
+const LIPS_OUT=[61,146,91,181,84,17,314,405,321,375,291,409,270,269,267,0,37,39,40,185];
+const BROW_A=[70,63,105,66,107,55,65,52,53,46];
+const BROW_B=[300,293,334,296,336,285,295,282,283,276];
+const SKIN=[50,280,101,330,151,9,205,425,118,347];
+const N=468;
+const OVAL_SET=new Set(FACE_OVAL);
+
+/* ===================== 小工具 ===================== */
+const $=id=>document.getElementById(id);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+function centroidOf(pts,ids){ let x=0,y=0; ids.forEach(i=>{x+=pts[i].x;y+=pts[i].y;}); return {x:x/ids.length,y:y/ids.length}; }
+function inPoly(p,poly){ let c=false; for(let i=0,j=poly.length-1;i<poly.length;j=i++){ const a=poly[i],b=poly[j];
+  if(((a.y>p.y)!==(b.y>p.y)) && (p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x)) c=!c; } return c; }
+function setStatus(t){ $('status').textContent=t||''; }
+function hint(t){ $('hint').textContent=t||''; $('hint').style.display=t?'block':'none'; }
+
+/* ===================== Delaunay 三角剖分 ===================== */
+function delaunay(pts){
+  const n=pts.length; let minX=1e9,minY=1e9,maxX=-1e9,maxY=-1e9;
+  pts.forEach(p=>{minX=Math.min(minX,p.x);minY=Math.min(minY,p.y);maxX=Math.max(maxX,p.x);maxY=Math.max(maxY,p.y);});
+  const d=Math.max(maxX-minX,maxY-minY)*20, mx=(minX+maxX)/2, my=(minY+maxY)/2;
+  const P=pts.concat([{x:mx-d,y:my-d},{x:mx,y:my+d},{x:mx+d,y:my-d}]);
+  const circ=(a,b,c)=>{ const A=P[a],B=P[b],C=P[c];
+    const D=2*(A.x*(B.y-C.y)+B.x*(C.y-A.y)+C.x*(A.y-B.y)) || 1e-12;
+    const ux=((A.x*A.x+A.y*A.y)*(B.y-C.y)+(B.x*B.x+B.y*B.y)*(C.y-A.y)+(C.x*C.x+C.y*C.y)*(A.y-B.y))/D;
+    const uy=((A.x*A.x+A.y*A.y)*(C.x-B.x)+(B.x*B.x+B.y*B.y)*(A.x-C.x)+(C.x*C.x+C.y*C.y)*(B.x-A.x))/D;
+    return {a,b,c,x:ux,y:uy,r2:(A.x-ux)**2+(A.y-uy)**2}; };
+  let tris=[circ(n,n+1,n+2)];
+  for(let i=0;i<n;i++){
+    const p=P[i], bad=[], keep=[];
+    for(const t of tris) ((p.x-t.x)**2+(p.y-t.y)**2 < t.r2 ? bad : keep).push(t);
+    const edges=new Map();
+    for(const t of bad) for(const [u,v] of [[t.a,t.b],[t.b,t.c],[t.c,t.a]]){
+      const k=u<v?u+','+v:v+','+u; edges.set(k,edges.has(k)?null:[u,v]); }
+    tris=keep;
+    for(const e of edges.values()) if(e) tris.push(circ(e[0],e[1],i));
+  }
+  return tris.filter(t=>t.a<n&&t.b<n&&t.c<n).map(t=>[t.a,t.b,t.c]);
+}
+
+/* ===================== WebGL ===================== */
+const cv=$('gl');
+const gl=cv.getContext('webgl',{preserveDrawingBuffer:true,alpha:false,depth:true,antialias:true});
+function compile(vs,fs){
+  const mk=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(o));return o;};
+  const p=gl.createProgram(); gl.attachShader(p,mk(gl.VERTEX_SHADER,vs)); gl.attachShader(p,mk(gl.FRAGMENT_SHADER,fs)); gl.linkProgram(p);
+  if(!gl.getProgramParameter(p,gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); return p;
+}
+const bgProg=compile(
+  `attribute vec2 a; varying vec2 v; void main(){ v=vec2(a.x*0.5+0.5,0.5-a.y*0.5); gl_Position=vec4(a,0.,1.); }`,
+  `precision mediump float; varying vec2 v; uniform sampler2D t; void main(){ gl_FragColor=vec4(texture2D(t,v).rgb,1.); }`);
+const faceProg=compile(
+  `attribute vec3 aPos; attribute vec2 aUv; attribute float aA; varying vec2 vUv; varying float vA;
+   void main(){ vUv=aUv; vA=aA; gl_Position=vec4(aPos,1.); }`,
+  `precision mediump float; varying vec2 vUv; varying float vA; uniform sampler2D t; uniform vec3 uGain; uniform float uAlpha;
+   void main(){ vec4 c=texture2D(t,vUv); gl_FragColor=vec4(clamp(c.rgb*uGain,0.,1.),c.a*vA*uAlpha); }`);
+const meshProg=compile(
+  `attribute vec3 aPos; void main(){ gl_Position=vec4(aPos.xy,-1.,1.); gl_PointSize=2.5; }`,
+  `precision mediump float; void main(){ gl_FragColor=vec4(0.4,1.,0.9,0.9); }`);
+
+function makeTex(src){
+  const t=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,t);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  if(src) gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,src);
+  return t;
+}
+const quadBuf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,quadBuf); gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+const posBuf=gl.createBuffer(), uvBuf=gl.createBuffer(), aBuf=gl.createBuffer(), idxBuf=gl.createBuffer();
+const vidTex=makeTex(null);
+const alphaArr=new Float32Array(N); for(let i=0;i<N;i++) alphaArr[i]=OVAL_SET.has(i)?0:1;
+gl.bindBuffer(gl.ARRAY_BUFFER,aBuf); gl.bufferData(gl.ARRAY_BUFFER,alphaArr,gl.STATIC_DRAW);
+const posArr=new Float32Array(N*3);
+
+/* ===================== 脸的数据结构 ===================== */
+// face: {name, kind, canvas, uv:Float32Array, tris:[[a,b,c,flag]], tex, mean:[r,g,b]|null, eyes?, mouth?}
+const photos=[], masks=[];
+function buildFace(name,kind,canvas,ptsPx,opts={}){
+  const W=canvas.width,H=canvas.height, uv=new Float32Array(N*2);
+  for(let i=0;i<N;i++){ uv[i*2]=ptsPx[i].x/W; uv[i*2+1]=ptsPx[i].y/H; }
+  const polyA=EYE_A.map(i=>ptsPx[i]), polyB=EYE_B.map(i=>ptsPx[i]), polyM=LIPS_IN.map(i=>ptsPx[i]), polyO=FACE_OVAL.map(i=>ptsPx[i]);
+  const tris=[];
+  delaunay(ptsPx.slice(0,N)).forEach(([a,b,c])=>{
+    const ce={x:(ptsPx[a].x+ptsPx[b].x+ptsPx[c].x)/3,y:(ptsPx[a].y+ptsPx[b].y+ptsPx[c].y)/3};
+    if(!inPoly(ce,polyO)) return;                       // 去掉脸轮廓外面的三角形
+    const flag = inPoly(ce,polyA)||inPoly(ce,polyB) ? 1 : inPoly(ce,polyM) ? 2 : 0;
+    tris.push([a,b,c,flag]);
+  });
+  const f={name,kind,canvas,uv,tris,tex:makeTex(canvas),mean:null,idxCache:{},...opts};
+  if(kind==='photo') f.mean=sampleMean(canvas.getContext('2d').getImageData(0,0,W,H),W,H,i=>ptsPx[i]);
+  return f;
+}
+function indicesFor(f,keepEyes,keepMouth){
+  const k=(keepEyes?1:0)+(keepMouth?2:0);
+  if(!f.idxCache[k]){
+    const arr=[]; f.tris.forEach(([a,b,c,fl])=>{ if(fl===1&&keepEyes) return; if(fl===2&&keepMouth) return; arr.push(a,b,c); });
+    f.idxCache[k]=new Uint16Array(arr);
+  }
+  return f.idxCache[k];
+}
+function sampleMean(img,W,H,getPt){
+  let r=0,g=0,b=0,n=0;
+  SKIN.forEach(i=>{ const p=getPt(i); for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++){
+    const x=clamp(Math.round(p.x)+dx,0,W-1), y=clamp(Math.round(p.y)+dy,0,H-1), o=(y*W+x)*4;
+    r+=img.data[o]; g+=img.data[o+1]; b+=img.data[o+2]; n++; } });
+  return [r/n,g/n,b/n];
+}
+
+/* ===================== 识别模型 ===================== */
+const TV='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const MODEL='https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+let liveLM=null, imgLM=null;
+async function loadModels(){
+  const { FaceLandmarker, FilesetResolver } = await import(TV+'/vision_bundle.mjs');
+  const vision=await FilesetResolver.forVisionTasks(TV+'/wasm');
+  const mk=async(mode,n)=>{ const o=d=>({baseOptions:{modelAssetPath:MODEL,delegate:d},runningMode:mode,numFaces:n});
+    try{ return await FaceLandmarker.createFromOptions(vision,o('GPU')); }catch(e){ return await FaceLandmarker.createFromOptions(vision,o('CPU')); } };
+  liveLM=await mk('VIDEO',2);
+  imgLM=await mk('IMAGE',1);
+}
+
+/* ===================== 上传照片 ===================== */
+async function addPhoto(file){
+  setStatus('正在识别照片里的人脸…');
+  const img=new Image(); img.src=URL.createObjectURL(file); await img.decode();
+  // 先缩放到合适大小再识别
+  const s=Math.min(1,1600/Math.max(img.naturalWidth,img.naturalHeight));
+  const full=document.createElement('canvas'); full.width=Math.round(img.naturalWidth*s); full.height=Math.round(img.naturalHeight*s);
+  full.getContext('2d').drawImage(img,0,0,full.width,full.height);
+  const res=imgLM.detect(full);
+  if(!res.faceLandmarks?.length){ setStatus('❌ 这张照片里没找到人脸，换一张正脸、清楚的照片试试。'); return; }
+  const lm=res.faceLandmarks[0].map(p=>({x:p.x*full.width,y:p.y*full.height}));
+  // 裁出脸部区域
+  let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9; FACE_OVAL.forEach(i=>{x0=Math.min(x0,lm[i].x);y0=Math.min(y0,lm[i].y);x1=Math.max(x1,lm[i].x);y1=Math.max(y1,lm[i].y);});
+  const m=Math.max(x1-x0,y1-y0)*0.15; x0=Math.max(0,x0-m); y0=Math.max(0,y0-m); x1=Math.min(full.width,x1+m); y1=Math.min(full.height,y1+m);
+  const k=Math.min(1,1024/Math.max(x1-x0,y1-y0));
+  const crop=document.createElement('canvas'); crop.width=Math.round((x1-x0)*k); crop.height=Math.round((y1-y0)*k);
+  crop.getContext('2d').drawImage(full,x0,y0,x1-x0,y1-y0,0,0,crop.width,crop.height);
+  const pts=lm.map(p=>({x:(p.x-x0)*k,y:(p.y-y0)*k}));
+  const f=buildFace(file.name.replace(/\.[^.]+$/,'').slice(0,8)||'照片','photo',crop,pts);
+  photos.push(f); renderLists(); select(f,true);
+  setStatus('✅ 已添加。按 '+(allFaces().indexOf(f)+1)+' 号键就能切换到这张脸。');
+}
+$('file').onchange=async e=>{ for(const f of e.target.files){ try{ await addPhoto(f); }catch(err){ setStatus('❌ 照片处理失败：'+err.message); } } e.target.value=''; };
+
+/* ===================== 程序绘制的面具 ===================== */
+const MASK_DEFS=[
+  {name:'京剧脸谱',draw:drawOpera},{name:'小丑',draw:drawClown},{name:'机器人',draw:drawRobot},{name:'外星人',draw:drawAlien,eyes:false},
+  {name:'老虎',draw:drawTiger},{name:'骷髅',draw:drawSkull},{name:'蓝色星人',draw:drawBlue},{name:'黄金面具',draw:drawGold},
+];
+function buildMasks(canon){
+  // canon: 正脸时采集的关键点（像素）→ 放到 1024×1024 画布上作为面具的“模板脸”
+  let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9; FACE_OVAL.forEach(i=>{x0=Math.min(x0,canon[i].x);y0=Math.min(y0,canon[i].y);x1=Math.max(x1,canon[i].x);y1=Math.max(y1,canon[i].y);});
+  const S=1024, sc=(S*0.8)/Math.max(x1-x0,y1-y0), ox=(S-(x1-x0)*sc)/2, oy=(S-(y1-y0)*sc)/2;
+  const pts=canon.slice(0,N).map(p=>({x:(p.x-x0)*sc+ox,y:(p.y-y0)*sc+oy}));
+  masks.length=0;
+  MASK_DEFS.forEach(d=>{
+    const c=document.createElement('canvas'); c.width=c.height=S; const g=c.getContext('2d');
+    const T=makeTools(g,pts); d.draw(g,T);
+    masks.push(buildFace(d.name,'mask',c,pts,{eyes:d.eyes!==false,mouth:true}));
+  });
+  renderLists();
+}
+function makeTools(g,P){
+  const p=i=>P[i];
+  const path=(ids,close=true)=>{ g.beginPath(); ids.forEach((i,k)=>k?g.lineTo(P[i].x,P[i].y):g.moveTo(P[i].x,P[i].y)); if(close) g.closePath(); };
+  const scaled=(ids,s,c)=>{ c=c||centroidOf(P,ids); g.beginPath(); ids.forEach((i,k)=>{const x=c.x+(P[i].x-c.x)*s,y=c.y+(P[i].y-c.y)*s; k?g.lineTo(x,y):g.moveTo(x,y);}); g.closePath(); };
+  const eyeW=dist(P[33],P[263]);         // 两眼外角距离，作为尺寸单位
+  const bigOval=()=>scaled(FACE_OVAL,1.08,centroidOf(P,FACE_OVAL));
+  const cA=centroidOf(P,EYE_A), cB=centroidOf(P,EYE_B), cM=centroidOf(P,LIPS_OUT), nose=P[4], top=P[10], chin=P[152];
+  const base=(c1,c2,c3)=>{ const r=g.createRadialGradient(nose.x,nose.y-eyeW*0.2,eyeW*0.1,nose.x,nose.y,eyeW*1.2);
+    r.addColorStop(0,c1); r.addColorStop(0.6,c2); r.addColorStop(1,c3); bigOval(); g.fillStyle=r; g.fill(); };
+  const line=(a,b,w,col)=>{ g.beginPath(); g.moveTo(a.x,a.y); g.lineTo(b.x,b.y); g.lineWidth=w; g.strokeStyle=col; g.lineCap='round'; g.stroke(); };
+  const lerp=(a,b,t)=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t});
+  const clipFace=fn=>{ g.save(); bigOval(); g.clip(); fn(); g.restore(); };
+  return {p,path,scaled,bigOval,eyeW,cA,cB,cM,nose,top,chin,base,line,lerp,clipFace};
+}
+function drawOpera(g,T){
+  T.base('#e5283c','#c8102e','#8f0a1f');
+  T.clipFace(()=>{
+    // 眼周黑色大眼窝，向太阳穴上挑
+    [[T.cA,T.p(127),-1],[T.cB,T.p(356),1]].forEach(([c,temple])=>{
+      g.beginPath(); g.moveTo(c.x-(temple.x-c.x)*0.25,c.y+T.eyeW*0.05);
+      g.quadraticCurveTo(c.x,c.y+T.eyeW*0.2,temple.x,temple.y-T.eyeW*0.25);
+      g.quadraticCurveTo(c.x,c.y-T.eyeW*0.35,c.x-(temple.x-c.x)*0.25,c.y+T.eyeW*0.05); g.fillStyle='#111'; g.fill(); });
+    T.scaled(EYE_A,1.5,T.cA); g.fillStyle='#fff'; g.fill(); T.scaled(EYE_B,1.5,T.cB); g.fill();
+    // 粗眉
+    T.scaled(BROW_A,1.5); g.fillStyle='#111'; g.fill(); T.scaled(BROW_B,1.5); g.fill();
+    // 鼻梁白线 & 额头火焰
+    T.line(T.p(168),T.p(4),T.eyeW*0.08,'rgba(255,255,255,.9)');
+    const f=T.p(151); g.beginPath(); g.moveTo(f.x,f.y+T.eyeW*0.12); g.quadraticCurveTo(f.x-T.eyeW*0.18,f.y-T.eyeW*0.15,f.x,f.y-T.eyeW*0.45);
+    g.quadraticCurveTo(f.x+T.eyeW*0.18,f.y-T.eyeW*0.15,f.x,f.y+T.eyeW*0.12); g.fillStyle='#ffd23f'; g.fill(); g.strokeStyle='#111'; g.lineWidth=4; g.stroke();
+    T.path(LIPS_OUT); g.fillStyle='#111'; g.fill();
+    // 下巴黑色
+    g.beginPath(); g.arc(T.chin.x,T.chin.y+T.eyeW*0.1,T.eyeW*0.35,0,7); g.fillStyle='#111'; g.fill();
+  });
+}
+function drawClown(g,T){
+  T.base('#ffffff','#f5f1e8','#d8d0c0');
+  T.clipFace(()=>{
+    [[T.cA],[T.cB]].forEach(([c])=>{ const w=T.eyeW*0.2, h=T.eyeW*0.42; g.beginPath(); g.moveTo(c.x,c.y-h); g.lineTo(c.x+w,c.y); g.lineTo(c.x,c.y+h); g.lineTo(c.x-w,c.y); g.closePath(); g.fillStyle='#2d6cdf'; g.fill(); });
+    [T.p(50),T.p(280)].forEach(c=>{ const r=g.createRadialGradient(c.x,c.y,0,c.x,c.y,T.eyeW*0.22); r.addColorStop(0,'rgba(255,90,140,.8)'); r.addColorStop(1,'rgba(255,90,140,0)'); g.fillStyle=r; g.beginPath(); g.arc(c.x,c.y,T.eyeW*0.22,0,7); g.fill(); });
+    T.scaled(LIPS_OUT,1.45,T.cM); g.fillStyle='#e0192f'; g.fill();
+    [[BROW_A],[BROW_B]].forEach(([b])=>{ g.beginPath(); b.forEach((i,k)=>{ const q=T.p(i); k?g.lineTo(q.x,q.y-T.eyeW*0.12):g.moveTo(q.x,q.y-T.eyeW*0.12); }); g.lineWidth=T.eyeW*0.04; g.strokeStyle='#222'; g.stroke(); });
+    const n=T.nose; const r=g.createRadialGradient(n.x-T.eyeW*0.05,n.y-T.eyeW*0.06,2,n.x,n.y,T.eyeW*0.17);
+    r.addColorStop(0,'#ff8a8a'); r.addColorStop(1,'#d10a1a'); g.fillStyle=r; g.beginPath(); g.arc(n.x,n.y,T.eyeW*0.17,0,7); g.fill();
+  });
+}
+function drawRobot(g,T){
+  const lg=g.createLinearGradient(T.p(234).x,0,T.p(454).x,0);
+  lg.addColorStop(0,'#5d636b'); lg.addColorStop(0.35,'#c9ced6'); lg.addColorStop(0.5,'#eef1f5'); lg.addColorStop(0.65,'#c9ced6'); lg.addColorStop(1,'#5d636b');
+  T.scaled(FACE_OVAL,1.08); g.fillStyle=lg; g.fill();
+  T.clipFace(()=>{
+    g.strokeStyle='rgba(40,45,55,.7)'; g.lineWidth=3;
+    [[10,151],[151,9],[9,168],[168,6]].forEach(([a,b])=>T.line(T.p(a),T.p(b),3,'rgba(40,45,55,.7)'));
+    T.line(T.p(234),T.p(454),3,'rgba(40,45,55,.5)'); T.line(T.p(93),T.p(323),3,'rgba(40,45,55,.5)'); T.line(T.p(58),T.p(288),3,'rgba(40,45,55,.5)');
+    [54,284,103,332,172,397,136,365,21,251].forEach(i=>{ const q=T.p(i); g.beginPath(); g.arc(q.x,q.y,T.eyeW*0.025,0,7); g.fillStyle='#3a3f47'; g.fill(); g.beginPath(); g.arc(q.x-2,q.y-2,T.eyeW*0.01,0,7); g.fillStyle='#fff'; g.fill(); });
+    [[EYE_A,T.cA],[EYE_B,T.cB]].forEach(([e,c])=>{ g.save(); g.shadowColor='#00e5ff'; g.shadowBlur=30; T.scaled(e,1.6,c); g.lineWidth=T.eyeW*0.05; g.strokeStyle='#00e5ff'; g.stroke(); g.restore(); });
+    T.scaled(LIPS_OUT,1.25,T.cM); g.fillStyle='#2a2e35'; g.fill();
+    for(let k=-4;k<=4;k++){ const x=T.cM.x+k*T.eyeW*0.05; T.line({x,y:T.cM.y-T.eyeW*0.12},{x,y:T.cM.y+T.eyeW*0.12},3,'#8a9099'); }
+  });
+}
+function drawAlien(g,T){
+  T.base('#b6f27a','#7ccb4a','#3e8a2a');
+  T.clipFace(()=>{
+    [[EYE_A,T.cA,-1],[EYE_B,T.cB,1]].forEach(([e,c,s])=>{
+      g.save(); g.translate(c.x,c.y); g.rotate(s*0.35);
+      g.beginPath(); g.ellipse(0,0,T.eyeW*0.24,T.eyeW*0.14,0,0,7); g.fillStyle='#0b0b0f'; g.fill();
+      g.beginPath(); g.ellipse(-s*T.eyeW*0.06,-T.eyeW*0.04,T.eyeW*0.05,T.eyeW*0.03,0,0,7); g.fillStyle='rgba(255,255,255,.7)'; g.fill();
+      g.restore(); });
+    [98,327].forEach(i=>{ const q=T.p(i); g.beginPath(); g.arc(q.x,q.y,T.eyeW*0.02,0,7); g.fillStyle='#24521a'; g.fill(); });
+    T.path(LIPS_OUT); g.fillStyle='#4f9a35'; g.fill();
+    T.line(T.p(61),T.p(291),4,'#24521a');
+  });
+}
+function drawTiger(g,T){
+  T.base('#ffb347','#f28a1e','#b85c0a');
+  T.clipFace(()=>{
+    g.beginPath(); g.ellipse(T.cM.x,(T.cM.y+T.nose.y)/2,T.eyeW*0.42,T.eyeW*0.33,0,0,7); g.fillStyle='#fff6e6'; g.fill();
+    [T.cA,T.cB].forEach(c=>{ g.beginPath(); g.ellipse(c.x,c.y-T.eyeW*0.13,T.eyeW*0.16,T.eyeW*0.06,0,0,7); g.fillStyle='#fff6e6'; g.fill(); });
+    g.strokeStyle='#1b1208'; g.lineCap='round';
+    const stripe=(a,b,w)=>{ g.beginPath(); g.moveTo(a.x,a.y); g.quadraticCurveTo((a.x+b.x)/2+(b.y-a.y)*0.2,(a.y+b.y)/2-(b.x-a.x)*0.2,b.x,b.y); g.lineWidth=w; g.stroke(); };
+    const top=T.p(10);
+    [-0.12,0,0.12].forEach(k=>stripe({x:top.x+k*T.eyeW,y:top.y-10},{x:top.x+k*T.eyeW*0.6,y:T.p(151).y+T.eyeW*0.12},T.eyeW*(k?0.035:0.05)));
+    [[234,0.3],[93,0.28],[132,0.25],[454,-0.3],[323,-0.28],[361,-0.25]].forEach(([i,dx])=>{ const q=T.p(i); stripe({x:q.x-dx*T.eyeW*0.2,y:q.y},{x:q.x+dx*T.eyeW,y:q.y+T.eyeW*0.05},T.eyeW*0.04); });
+    const n=T.nose; g.beginPath(); g.moveTo(n.x-T.eyeW*0.1,n.y-T.eyeW*0.06); g.lineTo(n.x+T.eyeW*0.1,n.y-T.eyeW*0.06); g.lineTo(n.x,n.y+T.eyeW*0.07); g.closePath(); g.fillStyle='#e8798f'; g.fill();
+    [-1,1].forEach(s=>[-0.04,0.03,0.1].forEach(dy=>T.line({x:n.x+s*T.eyeW*0.18,y:n.y+T.eyeW*(0.08+dy)},{x:n.x+s*T.eyeW*0.55,y:n.y+T.eyeW*(0.02+dy*1.8)},2.5,'rgba(40,30,20,.75)')));
+    T.path(LIPS_OUT); g.fillStyle='#3b2416'; g.fill();
+  });
+}
+function drawSkull(g,T){
+  T.base('#fbf8ef','#ece6d6','#b3aa96');
+  T.clipFace(()=>{
+    [[EYE_A,T.cA],[EYE_B,T.cB]].forEach(([e,c])=>{ T.scaled(e,1.9,{x:c.x,y:c.y+T.eyeW*0.02}); g.fillStyle='#111'; g.fill(); });
+    const n=T.nose; g.beginPath(); g.moveTo(n.x,n.y-T.eyeW*0.12); g.lineTo(n.x-T.eyeW*0.09,n.y+T.eyeW*0.06); g.lineTo(n.x+T.eyeW*0.09,n.y+T.eyeW*0.06); g.closePath(); g.fillStyle='#111'; g.fill();
+    [T.p(205),T.p(425)].forEach(c=>{ const r=g.createRadialGradient(c.x,c.y,0,c.x,c.y,T.eyeW*0.2); r.addColorStop(0,'rgba(80,70,60,.45)'); r.addColorStop(1,'rgba(80,70,60,0)'); g.fillStyle=r; g.beginPath(); g.arc(c.x,c.y,T.eyeW*0.2,0,7); g.fill(); });
+    T.scaled(LIPS_OUT,1.2,T.cM); g.fillStyle='#f4efe2'; g.fill(); g.lineWidth=3; g.strokeStyle='#222'; g.stroke();
+    const l=T.p(61), r=T.p(291);
+    for(let k=1;k<8;k++){ const x=l.x+(r.x-l.x)*k/8; T.line({x,y:T.cM.y-T.eyeW*0.13},{x,y:T.cM.y+T.eyeW*0.13},2.5,'#222'); }
+    T.line(T.p(61),T.p(291),3,'#222');
+    const f=T.p(67); T.line(f,{x:f.x+T.eyeW*0.08,y:f.y+T.eyeW*0.12},3,'#555'); T.line({x:f.x+T.eyeW*0.08,y:f.y+T.eyeW*0.12},{x:f.x+T.eyeW*0.02,y:f.y+T.eyeW*0.22},3,'#555');
+  });
+}
+function drawBlue(g,T){
+  T.base('#6fb6ff','#3d7bd6','#1f3f8a');
+  T.clipFace(()=>{
+    g.fillStyle='rgba(170,240,255,.85)';
+    const dots=[[168,0],[6,0],[197,0],[151,0],[9,0],[108,0.04],[337,-0.04],[69,0.03],[299,-0.03],[116,0],[345,0],[117,0],[346,0],[118,0],[347,0]];
+    dots.forEach(([i])=>{ const q=T.p(i); g.beginPath(); g.arc(q.x,q.y,T.eyeW*0.018,0,7); g.fill(); });
+    g.strokeStyle='rgba(20,40,100,.55)'; g.lineWidth=T.eyeW*0.035; g.lineCap='round';
+    [[103,67],[332,297],[234,93],[454,323],[21,54],[251,284]].forEach(([a,b])=>T.line(T.p(a),T.p(b),T.eyeW*0.035,'rgba(20,40,100,.5)'));
+    T.path(LIPS_OUT); g.fillStyle='#2b4f9e'; g.fill();
+  });
+}
+function drawGold(g,T){
+  const lg=g.createLinearGradient(T.p(234).x,T.top.y,T.p(454).x,T.chin.y);
+  lg.addColorStop(0,'#8b6508'); lg.addColorStop(0.3,'#ffd700'); lg.addColorStop(0.5,'#fff2b0'); lg.addColorStop(0.7,'#e6b422'); lg.addColorStop(1,'#7a5500');
+  T.scaled(FACE_OVAL,1.08); g.fillStyle=lg; g.fill();
+  T.clipFace(()=>{
+    g.strokeStyle='rgba(90,60,0,.55)'; g.lineWidth=3;
+    const spiral=(c,r,turns,dir)=>{ g.beginPath(); for(let t=0;t<=turns*Math.PI*2;t+=0.15){ const rr=r*t/(turns*Math.PI*2); const x=c.x+Math.cos(t*dir)*rr, y=c.y+Math.sin(t*dir)*rr; t?g.lineTo(x,y):g.moveTo(x,y);} g.stroke(); };
+    spiral(T.p(108),T.eyeW*0.12,2.5,1); spiral(T.p(337),T.eyeW*0.12,2.5,-1); spiral(T.p(205),T.eyeW*0.1,2,1); spiral(T.p(425),T.eyeW*0.1,2,-1);
+    [[EYE_A,T.cA],[EYE_B,T.cB]].forEach(([e,c])=>{ T.scaled(e,1.45,c); g.lineWidth=5; g.strokeStyle='rgba(90,60,0,.7)'; g.stroke(); });
+    T.line(T.p(168),T.p(4),3,'rgba(90,60,0,.4)');
+    T.path(LIPS_OUT); g.fillStyle='#b8860b'; g.fill(); g.strokeStyle='rgba(90,60,0,.7)'; g.lineWidth=3; g.stroke();
+  });
+}
+
+/* ===================== 列表 & 选择 ===================== */
+let active=null, queued=undefined, swapAlpha=0, pendingTimer=null;
+function allFaces(){ return photos.concat(masks); }
+function renderLists(){
+  const all=allFaces();
+  const make=(f,box,canDelete)=>{
+    const d=document.createElement('div'); d.className='face'+(f===active?' on':'')+(queued===f?' queued':'');
+    const c=document.createElement('canvas'); c.width=160; c.height=160; const g=c.getContext('2d');
+    const s=Math.max(160/f.canvas.width,160/f.canvas.height); g.drawImage(f.canvas,(160-f.canvas.width*s)/2,(160-f.canvas.height*s)/2,f.canvas.width*s,f.canvas.height*s);
+    d.appendChild(c);
+    const idx=all.indexOf(f); if(idx<9){ const n=document.createElement('div'); n.className='num'; n.textContent=idx+1; d.appendChild(n); }
+    const nm=document.createElement('div'); nm.className='nm'; nm.textContent=f.name; d.appendChild(nm);
+    if(canDelete){ const x=document.createElement('div'); x.className='x'; x.textContent='×';
+      x.onclick=e=>{ e.stopPropagation(); photos.splice(photos.indexOf(f),1); if(active===f) active=null; if(queued===f) queued=undefined; renderLists(); }; d.appendChild(x); }
+    d.onclick=()=>select(active===f?null:f,true);
+    box.appendChild(d);
+  };
+  const pg=$('photoGrid'); pg.innerHTML=''; if(!photos.length) pg.innerHTML='<div class="sub" style="grid-column:1/-1">还没有上传照片</div>';
+  photos.forEach(f=>make(f,pg,true));
+  const mg=$('maskGrid'); mg.innerHTML='';
+  if(!masks.length){ $('maskTip').textContent='（正对摄像头一会儿就会自动生成）';
+    MASK_DEFS.forEach(d=>{ const e=document.createElement('div'); e.className='face wait'; e.innerHTML=`<div class="nm">${d.name}</div>`; mg.appendChild(e); }); }
+  else { $('maskTip').textContent=''; masks.forEach(f=>make(f,mg,false)); }
+}
+// direct=true：点击面板时立即切换；键盘则按“恶作剧设置”走
+function select(f,direct){
+  clearTimeout(pendingTimer);
+  if(direct){ queued=undefined; apply(f); return; }
+  if($('coverMode').checked){ queued=f; renderLists(); return; }
+  const d=+$('delay').value;
+  if(d>0) pendingTimer=setTimeout(()=>apply(f),d*1000); else apply(f);
+}
+function apply(f){ active=f; swapAlpha=0; renderLists(); }
+
+/* ===================== 摄像头 & 主循环 ===================== */
+const video=document.createElement('video'); video.playsInline=true; video.muted=true;
+const sampleC=document.createElement('canvas'), sampleX=sampleC.getContext('2d',{willReadFrequently:true});
+let faces=[], lastTs=-1, lostT=0, covered=false, gain=[1,1,1], frameN=0, canonTimer=0, liveLum=0.55;
+
+function detect(now){
+  let ts=now; if(ts<=lastTs) ts=lastTs+1; lastTs=ts;
+  try{ const r=liveLM.detectForVideo(video,ts); return r.faceLandmarks||[]; }catch(e){ return []; }
+}
+function updateColor(){
+  if(!faces.length) return;
+  const W=160,H=Math.round(160*video.videoHeight/video.videoWidth);
+  sampleC.width=W; sampleC.height=H; sampleX.drawImage(video,0,0,W,H);
+  const img=sampleX.getImageData(0,0,W,H), lm=faces[0];
+  const m=sampleMean(img,W,H,i=>({x:lm[i].x*W,y:lm[i].y*H}));
+  liveLum=liveLum*0.8+((m[0]*0.299+m[1]*0.587+m[2]*0.114)/255)*0.2;
+  let target=[1,1,1];
+  if(active && $('match').checked){
+    if(active.mean) target=m.map((v,i)=>clamp(v/Math.max(10,active.mean[i]),0.55,1.8));
+    else { const k=clamp(liveLum/0.55,0.6,1.15); target=[k,k,k]; }
+  }
+  gain=gain.map((g,i)=>g+(target[i]-g)*0.25);
+}
+function isFrontal(lm){
+  const n=lm[4], a=lm[33], b=lm[263], w=Math.hypot(a.x-b.x,a.y-b.y);
+  return w>0.08 && Math.abs(Math.hypot(n.x-a.x,n.y-a.y)-Math.hypot(n.x-b.x,n.y-b.y))/w<0.1 && Math.abs(a.y-b.y)/w<0.08;
+}
+let prevT=performance.now();
+function loop(now){
+  const dt=Math.min(0.1,(now-prevT)/1000); prevT=now;
+  const W=video.videoWidth, H=video.videoHeight;
+  if(W && (cv.width!==W||cv.height!==H)){ cv.width=W; cv.height=H; }
+  if(video.readyState>=2){
+    faces=detect(now);
+    // 遮脸检测：脸消失一会儿再出现 → 执行预选
+    if(!faces.length){ lostT+=dt; if(lostT>0.35) covered=true; }
+    else { if(covered && queued!==undefined){ apply(queued); queued=undefined; } covered=false; lostT=0; }
+    // 第一次正对摄像头时生成面具
+    if(!masks.length && faces.length && isFrontal(faces[0])){ canonTimer+=dt;
+      if(canonTimer>0.6){ buildMasks(faces[0].map(p=>({x:p.x*W,y:p.y*H}))); setStatus('✨ 面具已生成，可以试试了！'); } }
+    else canonTimer=0;
+    if(++frameN%4===0) updateColor();
+    swapAlpha=Math.min(1,swapAlpha+dt*3);
+    render(W,H);
+    hint(!faces.length && !covered ? '' : '');
+  }
+  requestAnimationFrame(loop);
+}
+function render(W,H,src=video){
+  gl.viewport(0,0,W,H); gl.clearColor(0,0,0,1); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  // 背景：摄像头
+  gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+  gl.useProgram(bgProg); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,vidTex);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,src);
+  gl.bindBuffer(gl.ARRAY_BUFFER,quadBuf); const la=gl.getAttribLocation(bgProg,'a'); gl.enableVertexAttribArray(la); gl.vertexAttribPointer(la,2,gl.FLOAT,false,0,0);
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4); gl.disableVertexAttribArray(la);
+  // 换上去的脸
+  if(active && faces.length){
+    const isMask=active.kind==='mask';
+    const keepEyes=isMask?active.eyes:$('keepEyes').checked, keepMouth=isMask?active.mouth:$('keepMouth').checked;
+    const idx=indicesFor(active,keepEyes,keepMouth);
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(faceProg);
+    gl.bindTexture(gl.TEXTURE_2D,active.tex);
+    gl.uniform1i(gl.getUniformLocation(faceProg,'t'),0);
+    gl.uniform3fv(gl.getUniformLocation(faceProg,'uGain'),gain);
+    gl.uniform1f(gl.getUniformLocation(faceProg,'uAlpha'),swapAlpha*(+$('blend').value/100));
+    const aPos=gl.getAttribLocation(faceProg,'aPos'), aUv=gl.getAttribLocation(faceProg,'aUv'), aA=gl.getAttribLocation(faceProg,'aA');
+    gl.bindBuffer(gl.ARRAY_BUFFER,uvBuf); gl.bufferData(gl.ARRAY_BUFFER,active.uv,gl.DYNAMIC_DRAW); gl.enableVertexAttribArray(aUv); gl.vertexAttribPointer(aUv,2,gl.FLOAT,false,0,0);
+    gl.bindBuffer(gl.ARRAY_BUFFER,aBuf); gl.enableVertexAttribArray(aA); gl.vertexAttribPointer(aA,1,gl.FLOAT,false,0,0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,idxBuf); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,idx,gl.DYNAMIC_DRAW);
+    faces.forEach(lm=>{
+      for(let i=0;i<N;i++){ posArr[i*3]=lm[i].x*2-1; posArr[i*3+1]=1-lm[i].y*2; posArr[i*3+2]=clamp(lm[i].z*2,-0.99,0.99); }
+      gl.bindBuffer(gl.ARRAY_BUFFER,posBuf); gl.bufferData(gl.ARRAY_BUFFER,posArr,gl.DYNAMIC_DRAW); gl.enableVertexAttribArray(aPos); gl.vertexAttribPointer(aPos,3,gl.FLOAT,false,0,0);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      gl.drawElements(gl.TRIANGLES,idx.length,gl.UNSIGNED_SHORT,0);
+    });
+    gl.disableVertexAttribArray(aPos); gl.disableVertexAttribArray(aUv); gl.disableVertexAttribArray(aA);
+  }
+  if($('mesh').checked && faces.length){
+    gl.disable(gl.DEPTH_TEST); gl.useProgram(meshProg); const ap=gl.getAttribLocation(meshProg,'aPos');
+    faces.forEach(lm=>{ for(let i=0;i<N;i++){ posArr[i*3]=lm[i].x*2-1; posArr[i*3+1]=1-lm[i].y*2; posArr[i*3+2]=0; }
+      gl.bindBuffer(gl.ARRAY_BUFFER,posBuf); gl.bufferData(gl.ARRAY_BUFFER,posArr,gl.DYNAMIC_DRAW); gl.enableVertexAttribArray(ap); gl.vertexAttribPointer(ap,3,gl.FLOAT,false,0,0);
+      gl.drawArrays(gl.POINTS,0,N); });
+    gl.disableVertexAttribArray(ap);
+  }
+}
+
+/* ===================== 拍照 / 快捷键 ===================== */
+function snap(){
+  const c=document.createElement('canvas'); c.width=cv.width; c.height=cv.height; const g=c.getContext('2d');
+  g.translate(c.width,0); g.scale(-1,1); g.drawImage(cv,0,0);   // 和屏幕上看到的一样（镜像）
+  const a=document.createElement('a'); const d=new Date();
+  a.download=`换脸魔术_${d.getMonth()+1}月${d.getDate()}日_${d.getHours()}${String(d.getMinutes()).padStart(2,'0')}${String(d.getSeconds()).padStart(2,'0')}.png`;
+  a.href=c.toDataURL('image/png'); a.click();
+}
+$('snap').onclick=snap;
+$('recal').onclick=()=>{ if(active&&active.kind==='mask') active=null; masks.length=0; canonTimer=0; renderLists(); setStatus('请正对摄像头，面具会重新生成…'); };
+$('coverMode').onchange=()=>{ queued=undefined; renderLists(); };
+addEventListener('keydown',e=>{
+  if(e.target.tagName==='INPUT' && e.target.type==='text') return;
+  const k=e.key;
+  if(/^[1-9]$/.test(k)){ const f=allFaces()[+k-1]; if(f) select(f,false); }
+  else if(k==='0'||k==='Backspace'||k==='`'){ e.preventDefault(); select(null,false); }
+  else if(k==='h'||k==='H') document.body.classList.toggle('hide');
+  else if(k==='p'||k==='P') snap();
+  else if(k==='f'||k==='F'){ document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen().catch(()=>{}); }
+});
+
+/* ===================== 启动 ===================== */
+renderLists(); hint('');
+$('go').onclick=async()=>{
+  const msg=$('msg'), b=$('go'); b.disabled=true;
+  msg.innerHTML='<div class="spin"></div>正在打开摄像头…';
+  try{ const st=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720},facingMode:'user'},audio:false});
+    video.srcObject=st; await video.play(); }
+  catch(e){ msg.textContent='无法打开摄像头（'+(e.name||e.message)+'），请允许摄像头权限后刷新。'; b.disabled=false; return; }
+  msg.innerHTML='<div class="spin"></div>正在加载人脸识别模型…';
+  try{ await loadModels(); }
+  catch(e){ msg.textContent='人脸识别模型加载失败：需要能访问 jsdelivr.net 和 storage.googleapis.com（国内可能要开代理）。'; b.disabled=false; return; }
+  $('start').remove(); setStatus('请正对摄像头，面具马上生成…');
+  requestAnimationFrame(t=>{prevT=t;loop(t);});
+};
+// 测试用接口
+window.__fs={delaunay,buildFace,buildMasks,masks,photos,render,setFaces:f=>{faces=f;},setActive:f=>{active=f;swapAlpha=1;},cv};
+</script>
+</body>
+</html>
